@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pokedex</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div class="logo">
+      <img src="https://raw.githubusercontent.com/PokeAPI/media/master/logo/pokeapi_256.png" alt="PokeAPI" />
+      <h1>Pokedex</h1>
+    </div>
+    <div class="search-bar">
+      <input type="text" id="search" placeholder="Search by name or number..." autocomplete="off" />
+      <button id="search-btn">Search</button>
+    </div>
+    <div class="type-filter">
+      <select id="type-select">
+        <option value="">All Types</option>
+      </select>
+    </div>
+  </header>
+
+  <main>
+    <div id="grid" class="pokemon-grid"></div>
+    <div id="load-more-container">
+      <button id="load-more">Load More</button>
+    </div>
+  </main>
+
+  <!-- Modal -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-content" id="modal-content"></div>
+    <button class="modal-close" id="modal-close">&#x2715;</button>
+  </div>
+  <div id="modal-backdrop" class="modal-backdrop hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

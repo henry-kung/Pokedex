@@ -1,6 +1,45 @@
 const API = 'https://pokeapi.co/api/v2';
 const LIMIT = 40;
 
+// ── Game version label map (hand-curated for non-obvious names) ───────────────
+const knownVersions = new Map([
+  // Gen 1
+  ['red', 'Red'], ['blue', 'Blue'], ['yellow', 'Yellow'],
+  ['red-japan', 'Red (Japan)'], ['blue-japan', 'Blue (Japan)'], ['green-japan', 'Green (Japan)'],
+  // Gen 2
+  ['gold', 'Gold'], ['silver', 'Silver'], ['crystal', 'Crystal'],
+  // Gen 3
+  ['ruby', 'Ruby'], ['sapphire', 'Sapphire'], ['emerald', 'Emerald'],
+  ['firered', 'FireRed'], ['leafgreen', 'LeafGreen'],
+  ['colosseum', 'Colosseum'], ['xd', 'XD: Gale of Darkness'],
+  // Gen 4
+  ['diamond', 'Diamond'], ['pearl', 'Pearl'], ['platinum', 'Platinum'],
+  ['heartgold', 'HeartGold'], ['soulsilver', 'SoulSilver'],
+  // Gen 5
+  ['black', 'Black'], ['white', 'White'],
+  ['black-2', 'Black 2'], ['white-2', 'White 2'],
+  // Gen 6
+  ['x', 'X'], ['y', 'Y'],
+  ['omega-ruby', 'Omega Ruby'], ['alpha-sapphire', 'Alpha Sapphire'],
+  // Gen 7
+  ['sun', 'Sun'], ['moon', 'Moon'],
+  ['ultra-sun', 'Ultra Sun'], ['ultra-moon', 'Ultra Moon'],
+  ['lets-go-pikachu', "Let's Go Pikachu"], ['lets-go-eevee', "Let's Go Eevee"],
+  // Gen 8
+  ['sword', 'Sword'], ['shield', 'Shield'],
+  ['the-isle-of-armor', 'The Isle of Armor'],
+  ['the-crown-tundra', 'The Crown Tundra'],
+  ['brilliant-diamond', 'Brilliant Diamond'], ['shining-pearl', 'Shining Pearl'],
+  ['legends-arceus', 'Legends: Arceus'],
+  // Gen 9
+  ['scarlet', 'Scarlet'], ['violet', 'Violet'],
+  ['the-teal-mask', 'The Teal Mask'],
+  ['the-indigo-disk', 'The Indigo Disk'],
+  ['mega-dimension', 'Mega Dimension'],
+  // Gen 10
+  ['legends-za', 'Legends: Z-A'],
+]);
+
 let offset = 0;
 let allPokemon = []; // full list from /pokemon?limit=10000
 let filtered = [];   // currently displayed subset
@@ -80,26 +119,41 @@ async function fetchJSON(url) {
 
 // ── Initial load: get full name list + populate type filter ───────────────────
 async function init() {
-  const [listData, typeData] = await Promise.all([
-    fetchJSON(`${API}/pokemon?limit=10000`),
-    fetchJSON(`${API}/type`)
-  ]);
+  try {
+    const [listData, typeData, versionData] = await Promise.all([
+      fetchJSON(`${API}/pokemon?limit=10000`),
+      fetchJSON(`${API}/type`),
+      fetchJSON(`${API}/version?limit=100`).catch(() => ({ results: [] })),
+    ]);
 
-  allPokemon = listData.results;
-  filtered = allPokemon;
-
-  // Populate type dropdown (exclude shadow/unknown)
-  typeData.results
-    .filter(t => !['shadow', 'unknown'].includes(t.name))
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .forEach(t => {
-      const opt = document.createElement('option');
-      opt.value = t.name;
-      opt.textContent = t.name.charAt(0).toUpperCase() + t.name.slice(1);
-      typeSelect.appendChild(opt);
+    // Register any API versions not already in our curated map
+    versionData.results.forEach(v => {
+      if (!knownVersions.has(v.name)) {
+        knownVersions.set(
+          v.name,
+          v.name.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())
+        );
+      }
     });
 
-  renderPage();
+    allPokemon = listData.results;
+    filtered = allPokemon;
+
+    // Populate type dropdown (exclude shadow/unknown)
+    typeData.results
+      .filter(t => !['shadow', 'unknown'].includes(t.name))
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.name;
+        opt.textContent = t.name.charAt(0).toUpperCase() + t.name.slice(1);
+        typeSelect.appendChild(opt);
+      });
+
+    renderPage();
+  } catch (e) {
+    grid.innerHTML = `<p style="color:var(--accent);text-align:center;grid-column:1/-1">Failed to load: ${e.message}</p>`;
+  }
 }
 
 // ── Render next page of cards ─────────────────────────────────────────────────
@@ -195,9 +249,10 @@ async function showDetail(id) {
     const officialArt = poke.sprites?.other?.['official-artwork']?.front_default || spriteUrl(id);
     const types = poke.types.map(t => typeBadge(t.type.name)).join('');
 
-    const flavorText = buildDescription(species);
-
     const genus = species?.genera?.find(g => g.language.name === 'en')?.genus ?? '';
+
+    // Group English flavor texts by game version (one unique text per version)
+    const gameDescriptions = buildGameDescriptions(species);
 
     // Stats
     const statNames = {
@@ -235,15 +290,17 @@ async function showDetail(id) {
       } catch (_) {}
     }
 
+    const gameTabsHTML = gameDescriptionsTabsHTML(gameDescriptions);
+
     modalContent.innerHTML = `
       <div class="detail-header">
         <img src="${officialArt}" alt="${poke.name}" />
         <h2>${poke.name}</h2>
         <div class="number">#${String(poke.id).padStart(4, '0')} &bull; ${genus}</div>
         <div class="types">${types}</div>
-        ${flavorText ? `<p style="font-size:0.85rem;color:var(--muted);padding:0 12px 12px">${flavorText}</p>` : ''}
       </div>
       <div class="detail-body">
+        ${gameTabsHTML}
         <div class="detail-section">
           <h3>Info</h3>
           <div class="info-grid">
@@ -266,6 +323,42 @@ async function showDetail(id) {
   } catch (e) {
     modalContent.innerHTML = `<p style="padding:32px;color:var(--accent)">Failed to load: ${e.message}</p>`;
   }
+}
+
+
+// Build an ordered array of { version, label, text } with one entry per version
+function buildGameDescriptions(species) {
+  if (!species?.flavor_text_entries) return [];
+  const seen = new Map();
+  for (const entry of species.flavor_text_entries) {
+    if (entry.language.name !== 'en') continue;
+    const ver = entry.version.name;
+    if (!seen.has(ver)) {
+      seen.set(ver, entry.flavor_text.replace(/[\f\n\r]+/g, ' ').trim());
+    }
+  }
+  return Array.from(seen.entries()).map(([ver, text]) => ({
+    version: ver,
+    label: knownVersions.get(ver) ?? ver.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+    text,
+  }));
+}
+
+// Build the tabbed HTML block
+function gameDescriptionsTabsHTML(entries) {
+  if (!entries.length) return '';
+  const tabs = entries.map((e, i) =>
+    `<button class="game-tab${i === 0 ? ' active' : ''}" data-tab-idx="${i}">${e.label}</button>`
+  ).join('');
+  const panels = entries.map((e, i) =>
+    `<div class="game-panel${i === 0 ? ' active' : ''}" data-panel-idx="${i}">${e.text}</div>`
+  ).join('');
+  return `
+    <div class="detail-section game-desc-section">
+      <h3>Pokedex Entries</h3>
+      <div class="game-tabs">${tabs}</div>
+      <div class="game-panels">${panels}</div>
+    </div>`;
 }
 
 function flattenChain(node, items = []) {
@@ -297,7 +390,17 @@ modalBackdrop.addEventListener('click', closeModal);
 
 modalContent.addEventListener('click', e => {
   const evo = e.target.closest('.evo-item');
-  if (evo) showDetail(evo.dataset.id);
+  if (evo) { showDetail(evo.dataset.id); return; }
+
+  const tab = e.target.closest('.game-tab');
+  if (tab) {
+    const section = tab.closest('.game-desc-section');
+    const idx = tab.dataset.tabIdx;
+    section.querySelectorAll('.game-tab').forEach(t => t.classList.remove('active'));
+    section.querySelectorAll('.game-panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    section.querySelector(`.game-panel[data-panel-idx="${idx}"]`).classList.add('active');
+  }
 });
 
 document.addEventListener('keydown', e => {

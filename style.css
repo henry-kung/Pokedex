@@ -167,6 +167,39 @@ main { padding: 24px; }
   z-index: 1;
 }
 
+/* ── Game description tabs ── */
+.game-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.game-tab {
+  padding: 4px 12px;
+  border: 2px solid var(--card);
+  border-radius: 20px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.game-tab:hover { border-color: var(--accent); color: var(--text); }
+.game-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+.game-panels { position: relative; }
+.game-panel {
+  display: none;
+  font-size: 0.85rem;
+  color: var(--text);
+  line-height: 1.6;
+  background: var(--card);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.game-panel.active { display: block; }
+
 /* ── Detail panel ── */
 .detail-header {
   text-align: center;

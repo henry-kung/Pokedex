@@ -43,7 +43,6 @@ const knownVersions = new Map([
 let offset = 0;
 let allPokemon = []; // full list from /pokemon?limit=10000
 let filtered = [];   // currently displayed subset
-let isFiltering = false;
 
 const grid = document.getElementById('grid');
 const loadMoreBtn = document.getElementById('load-more');
@@ -69,19 +68,23 @@ function typeBadge(type) {
 }
 
 // ── Card HTML ─────────────────────────────────────────────────────────────────
-function cardHTML(p, description = '') {
-  const id = p.url ? urlId(p.url) : p.id;
-  const img = spriteUrl(id);
-  const types = p.types
-    ? p.types.map(t => typeBadge(t.type.name)).join('')
-    : '';
+function cardHTML(poke, abilityDetails = []) {
+  const types = poke.types.map(t => typeBadge(t.type.name)).join('');
+  const abilitiesHTML = poke.abilities.map((a, i) => {
+    const entries = abilityDetails[i]?.flavor_text_entries?.filter(e => e.language.name === 'en') ?? [];
+    const desc = entries.at(-1)?.flavor_text?.replace(/[\f\n\r]+/g, ' ') ?? '';
+    return `<div class="card-ability">
+      <span class="card-ability-name">${a.ability.name}</span>
+      ${desc ? `<span class="card-ability-desc">${desc}</span>` : ''}
+    </div>`;
+  }).join('');
   return `
-    <div class="card" data-id="${id}">
-      <div class="number">#${String(id).padStart(4, '0')}</div>
-      <img src="${img}" alt="${p.name}" loading="lazy" />
-      <div class="name">${p.name}</div>
+    <div class="card" data-id="${poke.id}">
+      <div class="number">#${String(poke.id).padStart(4, '0')}</div>
+      <img src="${spriteUrl(poke.id)}" alt="${poke.name}" loading="lazy" />
+      <div class="name">${poke.name}</div>
       <div class="types">${types}</div>
-      ${description ? `<p class="card-desc">${description}</p>` : ''}
+      <div class="card-abilities">${abilitiesHTML}</div>
     </div>`;
 }
 
@@ -93,28 +96,16 @@ function urlId(url) {
   return parseInt(url.split('/').filter(Boolean).pop(), 10);
 }
 
-// ── Build a rich description from multiple unique flavor text entries ──────────
-function buildDescription(species) {
-  if (!species?.flavor_text_entries) return '';
-  const seen = new Set();
-  const sentences = [];
-  for (const entry of species.flavor_text_entries) {
-    if (entry.language.name !== 'en') continue;
-    const text = entry.flavor_text.replace(/[\f\n\r]+/g, ' ').trim();
-    if (!seen.has(text)) {
-      seen.add(text);
-      sentences.push(text);
-    }
-    if (sentences.length >= 4) break;
-  }
-  return sentences.join(' ');
-}
 
 // ── Fetch helpers ─────────────────────────────────────────────────────────────
+const fetchCache = new Map();
 async function fetchJSON(url) {
+  if (fetchCache.has(url)) return fetchCache.get(url);
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${res.status} ${url}`);
-  return res.json();
+  const data = await res.json();
+  fetchCache.set(url, data);
+  return data;
 }
 
 // ── Initial load: get full name list + populate type filter ───────────────────
@@ -152,34 +143,37 @@ async function init() {
 
     renderPage();
   } catch (e) {
-    grid.innerHTML = `<p style="color:var(--accent);text-align:center;grid-column:1/-1">Failed to load: ${e.message}</p>`;
+    grid.innerHTML = `<p class="error-msg">Failed to load: ${e.message}</p>`;
   }
 }
 
 // ── Render next page of cards ─────────────────────────────────────────────────
 async function renderPage() {
   loadMoreBtn.disabled = true;
+  loadMoreBtn.textContent = 'Loading\u2026';
 
   const slice = filtered.slice(offset, offset + LIMIT);
   if (!slice.length) { loadMoreBtn.style.display = 'none'; return; }
 
-  // Fetch pokemon + species in parallel for type badges and descriptions
-  const results = await Promise.all(slice.map(async p => {
-    const id = p.id || urlId(p.url);
-    const [poke, species] = await Promise.all([
-      fetchJSON(`${API}/pokemon/${id}`).catch(() => null),
-      fetchJSON(`${API}/pokemon-species/${id}`).catch(() => null)
-    ]);
-    return { poke, species };
-  }));
+  const results = await Promise.all(
+    slice.map(async p => {
+      const poke = await fetchJSON(`${API}/pokemon/${p.id || urlId(p.url)}`).catch(() => null);
+      if (!poke) return null;
+      const abilityDetails = await Promise.all(
+        poke.abilities.map(a => fetchJSON(a.ability.url).catch(() => null))
+      );
+      return { poke, abilityDetails };
+    })
+  );
 
-  results.filter(r => r.poke).forEach(({ poke, species }) => {
-    grid.insertAdjacentHTML('beforeend', cardHTML(poke, buildDescription(species)));
+  results.filter(Boolean).forEach(({ poke, abilityDetails }) => {
+    grid.insertAdjacentHTML('beforeend', cardHTML(poke, abilityDetails));
   });
 
   offset += LIMIT;
   const hasMore = offset < filtered.length;
   loadMoreBtn.style.display = hasMore ? 'inline-block' : 'none';
+  loadMoreBtn.textContent = 'Load More';
   loadMoreBtn.disabled = false;
 }
 
@@ -192,13 +186,11 @@ async function doSearch() {
   offset = 0;
 
   if (!q && !type) {
-    isFiltering = false;
     filtered = allPokemon;
     renderPage();
     return;
   }
 
-  isFiltering = true;
   grid.innerHTML = '<div class="spinner"></div>';
 
   try {
@@ -223,27 +215,45 @@ async function doSearch() {
     grid.innerHTML = '';
 
     if (!filtered.length) {
-      grid.innerHTML = '<p style="color:var(--muted);text-align:center;grid-column:1/-1">No Pokemon found.</p>';
+      grid.innerHTML = '<p class="empty-msg">No Pokémon found.</p>';
       loadMoreBtn.style.display = 'none';
       return;
     }
 
     renderPage();
   } catch (e) {
-    grid.innerHTML = `<p style="color:var(--accent);text-align:center;grid-column:1/-1">Error: ${e.message}</p>`;
+    grid.innerHTML = `<p class="error-msg">Error: ${e.message}</p>`;
   }
 }
 
 // ── Modal: show Pokemon detail ────────────────────────────────────────────────
 async function showDetail(id) {
-  modal.classList.remove('hidden');
-  modalBackdrop.classList.remove('hidden');
+  const isAlreadyOpen = modal.classList.contains('is-open');
+
+  if (isAlreadyOpen) {
+    modalContent.style.opacity = '0';
+    await new Promise(r => setTimeout(r, 160));
+    modal.scrollTop = 0;
+  } else {
+    modal.classList.remove('hidden');
+    modalBackdrop.classList.remove('hidden');
+    document.body.classList.add('modal-open');
+    modalContent.style.opacity = '1';
+    requestAnimationFrame(() => {
+      modal.classList.add('is-open');
+      modalBackdrop.classList.add('is-open');
+    });
+  }
+
   modalContent.innerHTML = '<div class="spinner"></div>';
 
   try {
-    const [poke, species] = await Promise.all([
-      fetchJSON(`${API}/pokemon/${id}`),
-      fetchJSON(`${API}/pokemon-species/${id}`).catch(() => null)
+    const poke = await fetchJSON(`${API}/pokemon/${id}`);
+
+    // Fetch species + every ability description in parallel
+    const [species, ...abilityDetails] = await Promise.all([
+      fetchJSON(poke.species.url).catch(() => null),
+      ...poke.abilities.map(a => fetchJSON(a.ability.url).catch(() => null))
     ]);
 
     const officialArt = poke.sprites?.other?.['official-artwork']?.front_default || spriteUrl(id);
@@ -253,6 +263,19 @@ async function showDetail(id) {
 
     // Group English flavor texts by game version (one unique text per version)
     const gameDescriptions = buildGameDescriptions(species);
+
+    // Forms/varieties switcher
+    let formsHTML = '';
+    if (species?.varieties?.length > 1) {
+      const baseName = species.name;
+      const buttons = species.varieties.map(v => {
+        const formId = urlId(v.pokemon.url);
+        const label = formatFormName(v.pokemon.name, baseName);
+        const isActive = v.pokemon.name === poke.name;
+        return `<button class="form-btn${isActive ? ' active' : ''}" data-form-id="${formId}">${label}</button>`;
+      }).join('');
+      formsHTML = `<div class="form-switcher">${buttons}</div>`;
+    }
 
     // Stats
     const statNames = {
@@ -267,25 +290,34 @@ async function showDetail(id) {
         <div class="stat-row">
           <span class="stat-name">${name}</span>
           <span class="stat-val">${val}</span>
-          <div class="stat-bar-bg"><div class="stat-bar" style="width:${pct}%;background:${statColor(val)}"></div></div>
+          <div class="stat-bar-bg"><div class="stat-bar" style="width:0;background:${statColor(val)}" data-width="${pct}%"></div></div>
         </div>`;
     }).join('');
 
     // Abilities
-    const abilitiesHTML = poke.abilities.map(a =>
-      `<span class="ability-badge ${a.is_hidden ? 'hidden-ability' : ''}">${a.ability.name}${a.is_hidden ? ' (hidden)' : ''}</span>`
-    ).join('');
+    const abilitiesHTML = poke.abilities.map((a, i) => {
+      const data = abilityDetails[i];
+      const entries = data?.flavor_text_entries?.filter(e => e.language.name === 'en') ?? [];
+      const desc = entries.at(-1)?.flavor_text?.replace(/[\f\n\r]+/g, ' ') ?? '';
+      return `
+        <div class="ability-entry">
+          <div class="ability-name-row">
+            <span class="ability-name">${a.ability.name}</span>
+            ${a.is_hidden ? '<span class="badge hidden-badge">Hidden</span>' : ''}
+          </div>
+          ${desc ? `<p class="ability-desc">${desc}</p>` : ''}
+        </div>`;
+    }).join('');
 
     // Evolution chain
     let evoHTML = '';
     if (species?.evolution_chain?.url) {
       try {
         const chain = await fetchJSON(species.evolution_chain.url);
-        const evoItems = flattenChain(chain.chain);
         evoHTML = `
           <div class="detail-section">
             <h3>Evolution Chain</h3>
-            <div class="evo-chain">${evoItems}</div>
+            <div class="evo-chain">${renderEvoChain(chain.chain)}</div>
           </div>`;
       } catch (_) {}
     }
@@ -298,6 +330,7 @@ async function showDetail(id) {
         <h2>${poke.name}</h2>
         <div class="number">#${String(poke.id).padStart(4, '0')} &bull; ${genus}</div>
         <div class="types">${types}</div>
+        ${formsHTML}
       </div>
       <div class="detail-body">
         ${gameTabsHTML}
@@ -320,8 +353,16 @@ async function showDetail(id) {
         </div>
         ${evoHTML}
       </div>`;
+
+    requestAnimationFrame(() => {
+      modalContent.style.opacity = '1';
+      modalContent.querySelectorAll('.stat-bar').forEach(bar => {
+        bar.style.width = bar.dataset.width;
+      });
+    });
   } catch (e) {
-    modalContent.innerHTML = `<p style="padding:32px;color:var(--accent)">Failed to load: ${e.message}</p>`;
+    modalContent.innerHTML = `<p class="error-msg">Failed to load: ${e.message}</p>`;
+    modalContent.style.opacity = '1';
   }
 }
 
@@ -361,16 +402,32 @@ function gameDescriptionsTabsHTML(entries) {
     </div>`;
 }
 
-function flattenChain(node, items = []) {
-  const id = urlId(node.species.url);
-  const img = spriteUrl(id);
-  const entry = `<div class="evo-item" data-id="${id}"><img src="${img}" alt="${node.species.name}" /><span>${node.species.name}</span></div>`;
+// ── Form name formatter ───────────────────────────────────────────────────────
+function formatFormName(pokeName, baseName) {
+  if (pokeName === baseName) return 'Normal';
+  const suffix = pokeName.startsWith(baseName + '-')
+    ? pokeName.slice(baseName.length + 1)
+    : pokeName;
+  const regionMap = { alola: 'Alolan', galar: 'Galarian', hisui: 'Hisuian', paldea: 'Paldean' };
+  if (regionMap[suffix]) return regionMap[suffix];
+  return suffix.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
 
-  if (items.length) items.push('<span class="evo-arrow">&#8594;</span>');
-  items.push(entry);
+// Returns all evolution paths as arrays of {id, name} — handles branching chains
+function evoPaths(node) {
+  const entry = { id: urlId(node.species.url), name: node.species.name };
+  if (!node.evolves_to.length) return [[entry]];
+  return node.evolves_to.flatMap(child => evoPaths(child).map(path => [entry, ...path]));
+}
 
-  node.evolves_to.forEach(child => flattenChain(child, items));
-  return items.join('');
+function renderEvoChain(chain) {
+  return evoPaths(chain).map(path =>
+    `<div class="evo-branch">${
+      path.map(({ id, name }) =>
+        `<div class="evo-item" data-id="${id}"><img src="${spriteUrl(id)}" alt="${name}" /><span>${name}</span></div>`
+      ).join('<span class="evo-arrow">&#8594;</span>')
+    }</div>`
+  ).join('');
 }
 
 // ── Event listeners ───────────────────────────────────────────────────────────
@@ -389,6 +446,12 @@ modalClose.addEventListener('click', closeModal);
 modalBackdrop.addEventListener('click', closeModal);
 
 modalContent.addEventListener('click', e => {
+  const formBtn = e.target.closest('.form-btn');
+  if (formBtn && !formBtn.classList.contains('active')) {
+    showDetail(formBtn.dataset.formId);
+    return;
+  }
+
   const evo = e.target.closest('.evo-item');
   if (evo) { showDetail(evo.dataset.id); return; }
 
@@ -408,8 +471,13 @@ document.addEventListener('keydown', e => {
 });
 
 function closeModal() {
-  modal.classList.add('hidden');
-  modalBackdrop.classList.add('hidden');
+  modal.classList.remove('is-open');
+  modalBackdrop.classList.remove('is-open');
+  document.body.classList.remove('modal-open');
+  modal.addEventListener('transitionend', () => {
+    modal.classList.add('hidden');
+    modalBackdrop.classList.add('hidden');
+  }, { once: true });
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────

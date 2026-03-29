@@ -16,6 +16,7 @@ body {
   color: var(--text);
   min-height: 100vh;
 }
+body.modal-open { overflow: hidden; }
 
 /* ── Header ── */
 header {
@@ -83,6 +84,11 @@ main { padding: 24px; }
   gap: 16px;
 }
 
+@keyframes fadeInCard {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
 .card {
   background: var(--card);
   border-radius: var(--radius);
@@ -92,6 +98,7 @@ main { padding: 24px; }
   transition: transform 0.2s, box-shadow 0.2s;
   position: relative;
   overflow: hidden;
+  animation: fadeInCard 0.25s ease both;
 }
 .card:hover { transform: translateY(-4px); box-shadow: 0 8px 24px #0006; }
 
@@ -104,16 +111,31 @@ main { padding: 24px; }
   margin: 8px 0 6px;
 }
 .card .types { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
-.card .card-desc {
+
+/* ── Card abilities ── */
+.card-abilities {
   margin-top: 10px;
-  font-size: 0.72rem;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  width: 100%;
+}
+.card-ability { display: flex; flex-direction: column; gap: 2px; }
+.card-ability-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  color: var(--text);
+}
+.card-ability-desc {
+  font-size: 0.68rem;
   color: var(--muted);
   line-height: 1.4;
   display: -webkit-box;
-  -webkit-line-clamp: 5;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  text-align: left;
 }
 
 /* ── Type badges ── */
@@ -137,11 +159,16 @@ main { padding: 24px; }
   position: fixed; inset: 0;
   background: #000a;
   z-index: 200;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease;
 }
+.modal-backdrop.is-open { opacity: 1; pointer-events: auto; }
+
 .modal {
   position: fixed;
   top: 50%; left: 50%;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(0.96);
   z-index: 201;
   width: min(520px, 95vw);
   max-height: 90vh;
@@ -149,8 +176,18 @@ main { padding: 24px; }
   background: var(--surface);
   border-radius: var(--radius);
   box-shadow: 0 20px 60px #0009;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+.modal.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -50%) scale(1);
 }
 .hidden { display: none !important; }
+
+#modal-content { transition: opacity 0.15s ease; }
 
 .modal-close {
   position: sticky;
@@ -166,6 +203,28 @@ main { padding: 24px; }
   cursor: pointer;
   z-index: 1;
 }
+
+/* ── Form switcher ── */
+.form-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  margin: 10px 0 4px;
+}
+.form-btn {
+  padding: 4px 14px;
+  border: 2px solid var(--card);
+  border-radius: 20px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.form-btn:hover { border-color: var(--accent); color: var(--text); }
+.form-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; cursor: default; }
 
 /* ── Game description tabs ── */
 .game-tabs {
@@ -228,22 +287,46 @@ main { padding: 24px; }
 .stat-bar { height: 100%; border-radius: 20px; transition: width 0.6s ease; }
 
 /* Abilities */
-.abilities { display: flex; flex-wrap: wrap; gap: 8px; }
-.ability-badge {
+.abilities { display: flex; flex-direction: column; gap: 10px; }
+.ability-entry {
   background: var(--card);
-  border-radius: 20px;
-  padding: 4px 14px;
-  font-size: 0.8rem;
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.ability-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.ability-name {
+  font-size: 0.85rem;
+  font-weight: 600;
   text-transform: capitalize;
 }
-.ability-badge.hidden-ability { border: 1px dashed var(--muted); color: var(--muted); }
+.ability-desc {
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.5;
+  margin: 0;
+}
 
 /* Evolutions */
-.evo-chain { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.evo-chain { display: flex; flex-direction: column; gap: 4px; align-items: center; }
+.evo-branch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; }
 .evo-item { text-align: center; cursor: pointer; }
 .evo-item img { width: 72px; height: 72px; object-fit: contain; }
 .evo-item span { display: block; font-size: 0.75rem; text-transform: capitalize; }
 .evo-arrow { color: var(--muted); font-size: 1.2rem; }
+
+/* Error / empty states */
+.error-msg, .empty-msg {
+  text-align: center;
+  grid-column: 1 / -1;
+  padding: 32px;
+}
+.error-msg { color: var(--accent); }
+.empty-msg { color: var(--muted); }
 
 /* Loading spinner */
 .spinner {
